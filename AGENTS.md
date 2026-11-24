@@ -192,7 +192,9 @@ stateDiagram-v2
 | 4 | E2E回帰 | Unity を `-batchmode -projectPath <repo> -executeMethod E2EScenarioRunner.Run -logFile e2e.log` | 2〜10分。**Unityエディタでプロジェクトを開いていると失敗する**(verify.sh は最初に検知して止まる)。失敗時は `e2e.log` の `[E2E] FAIL` 行を読む |
 
 - Unityやswiftcが既定の場所に無い場合は `UNITY_PATH=...` / `SWIFTC=...` を付けて `tools/verify.sh` を実行する。
-- E2Eのシナリオ追加は `Assets/_Project/Scripts/E2EScenarioBehaviour.cs`。アニメーションする値は1フレームで測らない(歩幅の位相で合否が変わる)。
+- E2Eのシナリオ追加は `Assets/_Project/Scripts/E2EScenarioBehaviour.*.cs`(partial クラス。実行順は本体 `E2EScenarioBehaviour.cs` の `Start`、
+  中身は領域ごとのファイル — `PreRun` / `RunStart` / `MainRun` / `PostRun` / `Gps` / `Pacing` / `Glass` / `Booth` 等)。
+  走行の状態を引き継ぐので、新しい検査は既存の走行の流れのどこに挟むかを `Start` で決める。アニメーションする値は1フレームで測らない(歩幅の位相で合否が変わる)。
 - 純ロジックは `PaceMath` のような依存ゼロの静的クラスへ書き、MonoBehaviour は委譲する — そうすれば `Tests/UnitTests` でテストできる
   (テスト対象ファイルは `ARVision.UnitTests.csproj` の `<Compile Include>` に足す)。
 - Swift も同じ: UI に依存しない判断は `ios/AR_Runner_UI/AR_Runner_UI/AppLogic/`(Foundation のみ・`nonisolated`)へ書き、

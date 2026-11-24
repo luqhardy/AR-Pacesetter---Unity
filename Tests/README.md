@@ -23,7 +23,7 @@ tools/verify.sh                  # 上記 + E2E(変更の完了判定はこれ�
 3. `Tests/UnitTests/<クラス名>Tests.cs` に NUnit 3 のテストを書く。テスト名は日本語で「何が保証されるか」を書く慣習
    (例: `どの位相から計測を始めても結果は同じ`)。
 
-Unityの型(`Vector3` 等)が要る処理はここではテストできない — その部分は E2E(`E2EScenarioBehaviour.cs`)で縛る。
+Unityの型(`Vector3` 等)が要る処理はここではテストできない — その部分は E2E(`E2EScenarioBehaviour.*.cs`)で縛る。
 
 ## 対象
 
