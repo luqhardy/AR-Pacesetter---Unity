@@ -136,7 +136,7 @@ final class UnityBridge: NSObject, ObservableObject {
         var id: String { rawValue }
     }
 
-    /// 体験モードの区間。`beat` は Unity の BoothDemoScript.Beat の名前(歩行は "Walking")。
+    /// 体験モードの区間。`beat` は "Endless"(立ったまま・totalSeconds=0)/ "Walking"(歩行)。
     /// Unity は区間が変わったときだけ送るので、経過は受信時刻から補間する
     struct BoothDemoProgress {
         let mode: String
@@ -145,9 +145,11 @@ final class UnityBridge: NSObject, ObservableObject {
         let totalSeconds: Double
         let receivedAt: Date
 
-        /// 受信時刻からの補間込みの経過秒(区間の途中でもバーが進むように)
+        /// 受信時刻からの補間込みの経過秒(区間の途中でもバーが進むように)。
+        /// totalSeconds が0以下は終わりなし(立ったまま)なので頭打ちにしない
         func elapsed(at now: Date) -> Double {
-            min(totalSeconds, elapsedSeconds + max(0, now.timeIntervalSince(receivedAt)))
+            let t = elapsedSeconds + max(0, now.timeIntervalSince(receivedAt))
+            return totalSeconds > 0 ? min(totalSeconds, t) : t
         }
     }
 

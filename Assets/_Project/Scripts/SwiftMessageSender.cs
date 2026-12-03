@@ -104,7 +104,7 @@ public static class SwiftMessageSender
             accepted ? "true" : "false", Escape(name), Escape(report), Escape(reason)));
 
     /// <summary>
-    /// 展示デモの進行(スタッフ画面用)。beat は BoothDemoScript.Beat の名前
+    /// 展示デモの進行(スタッフ画面用)。beat は "Endless"(立ったまま)/ "Walking"(歩行)
     /// (歩行モードは "Walking")。totalSeconds は台本の長さ(START以降、カウントダウンを含まない)。
     /// </summary>
     public static void SendBoothDemoProgress(string mode, string beat, float elapsedSeconds, float totalSeconds)

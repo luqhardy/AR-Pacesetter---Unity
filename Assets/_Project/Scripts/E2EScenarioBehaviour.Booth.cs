@@ -8,7 +8,7 @@ using UnityEngine;
 public partial class E2EScenarioBehaviour
 {
     // ════════════════════════════════════════════════════════════════════════
-    // 展示ブースの体験モード: 台本の見せ場が本番の経路で起き、何も保存されないこと
+    // 展示ブースの体験モード: 3m前方で走り続け(終わりなし)、何も保存されないこと
     // ════════════════════════════════════════════════════════════════════════
     private IEnumerator RunBoothDemoTest(ARSessionManagerBridge bridge, AvatarEngine engine,
                                          GameStateController fsm, PeripheralHUDManager hud)
@@ -45,7 +45,7 @@ public partial class E2EScenarioBehaviour
         bridge.OnSwiftCommand("{\"command\":\"StartBoothDemo\",\"mode\":\"standing\"}");
         yield return null;
         Check(demo.IsRunning && demo.CurrentMode == BoothDemoController.Mode.Standing,
-              "booth: StartBoothDemo starts the standing script");
+              "booth: StartBoothDemo starts the standing (endless) demo");
         Check(bridge.IsPresentationSession, "booth: the session is marked as a demo");
         StartCoroutine(WatchBoothVisibility(demo, engine, fsm));
 
@@ -91,45 +91,55 @@ public partial class E2EScenarioBehaviour
         Check(gps == null || gps.LastAccuracyMeters < 10f,
               $"booth: Swift's own UpdateMetrics is ignored during the demo (accuracy {(gps != null ? gps.LastAccuracyMeters : -1f):F0}m)");
 
-        // ── 遅れ: アバターが離れ、赤・オーラ・減速、HUDペース赤 ──
-        yield return WaitForDemoTime(demo, 19f);
+        // ── 展示用アニメーション: Breathing Idle ⇄ Running の専用コントローラへ差し替わる ──
+        var overtakeVis = engine.GetComponent<OvertakeBehaviourController>();
+        Animator boothAnimator = overtakeVis != null ? overtakeVis.ActiveAnimator : null;
+        RuntimeAnimatorController productionController = Resources.Load<RuntimeAnimatorController>("AvatarAnimatorController");
+        Check(demo.IsBoothAnimatorActive && boothAnimator != null && boothAnimator.runtimeAnimatorController != null
+              && boothAnimator.runtimeAnimatorController.name == BoothDemoController.BoothAnimatorResource,
+              $"booth: the avatar uses the booth animator (Breathing Idle / Running) " +
+              $"({(boothAnimator != null && boothAnimator.runtimeAnimatorController != null ? boothAnimator.runtimeAnimatorController.name : "-")})");
+        if (boothAnimator != null)
+        {
+            AnimatorStateInfo st = boothAnimator.GetCurrentAnimatorStateInfo(0);
+            Check(st.IsName("Running") || boothAnimator.GetNextAnimatorStateInfo(0).IsName("Running"),
+                  "booth: the avatar plays the Running clip after START");
+        }
+
+        // ── 終わりなし: 台本もゴールも無く、3.0m前方でジャストのまま走り続ける ──
+        // 立ったままの HUD は合成距離(PresentationDistanceMeters)を出す — 内部計測(DistanceMeters)は動かない
+        float distanceAt5 = hud != null ? hud.PresentationDistanceMeters : 0f;
+        yield return WaitForDemoTime(demo, 20f);
         Vector3 toAvatar = engine.transform.position - cam.position;
         toAvatar.y = 0f;
-        Check(toAvatar.magnitude > 7.5f && toAvatar.magnitude < 10f,
-              $"booth: falling behind moves the avatar out to ~9m ({toAvatar.magnitude:F1}m)");
-        Check(visuals == null || visuals.PaceColorState == "Behind",
-              $"booth: falling behind turns the avatar red ({(visuals != null ? visuals.PaceColorState : "-")})");
-        Check(aura == null || aura.IsAuraActive, "booth: falling behind raises the aura (§7.2)");
-        {
-            // タスク表 ARグラス「ペース遅延時: アバターが離れ、色が変わって手招き」
-            var lagGestures = FindFirstObjectByType<ProceduralGestureDriver>(FindObjectsInactive.Include);
-            Check(lagGestures == null || aura == null || !aura.IsAuraActive || lagGestures.ActiveGesture == "Beckon",
-                  $"booth: falling behind makes the avatar beckon ({(lagGestures != null ? lagGestures.ActiveGesture : "-")})");
-        }
-        Check(engine.GetTargetSpeed() < engine.GetBaseTargetSpeed() * 0.9f,
-              "booth: the elastic band slows the avatar while the runner is behind");
-        Check(!engine.IsWaitingForUser, "booth: falling behind stays short of the 10m wait-for-user");
-        Check(hud == null || hud.CurrentPaceState == PaceHudDisplay.PaceState.Behind,
-              "booth: HUD pace turns red while behind");
-        Check(hud == null || (hud.CurrentDistanceText != "0.00 km" && hud.CurrentDistanceText.EndsWith("km")),
-              $"booth: HUD distance counts up while standing still ({(hud != null ? hud.CurrentDistanceText : "-")})");
-
-        // ── 追い抜き: 寄って緑→青、HUDペース緑 ──
-        yield return WaitForDemoTime(demo, 33f);
-        Check(visuals == null || visuals.PaceColorState == "OverPace",
-              $"booth: overtaking shifts the avatar toward blue ({(visuals != null ? visuals.PaceColorState : "-")})");
+        Check(toAvatar.magnitude > 2.2f && toAvatar.magnitude < 3.8f,
+              $"booth: the avatar keeps running ~3m ahead with no lag/overtake beats ({toAvatar.magnitude:F1}m)");
+        Check(visuals == null || visuals.PaceColorState == "Just",
+              $"booth: the avatar stays green the whole time ({(visuals != null ? visuals.PaceColorState : "-")})");
+        Check(Mathf.Approximately(engine.PresentationLeadOffsetMeters, 0f), "booth: the lead offset is never shifted");
         Check(hud == null || hud.CurrentPaceState == PaceHudDisplay.PaceState.Maintaining,
-              "booth: HUD pace is green while overtaking");
+              "booth: HUD pace stays green");
+        Check(hud == null || (hud.PresentationDistanceMeters > distanceAt5 + 10f && hud.CurrentDistanceText != "0.00 km"),
+              $"booth: HUD distance keeps counting up while standing still " +
+              $"({(hud != null ? hud.PresentationDistanceMeters : -1f):F0}m, {(hud != null ? hud.CurrentDistanceText : "-")})");
+        Check(engine.IsRunMotionActive && !engine.IsWaitingForUser, "booth: the avatar is still running at 20s");
 
-        // ── ゴール: 自動終了・何も保存しない ──
-        float deadline = Time.time + 30f;
-        while (demo.IsRunning && Time.time < deadline) yield return null;
+        yield return WaitForDemoTime(demo, BoothDemoScript.TotalSeconds + 5f);
+        Check(demo.IsRunning && !engine.IsSessionEnded,
+              "booth: the standing demo runs past the old 52s goal (it is endless)");
+
+        // ── スタッフの中断で終わる・何も保存しない ──
+        bridge.OnSwiftCommand("{\"command\":\"StopBoothDemo\"}");
+        yield return null;
         Check(_boothWatchedFrames > 0 && _boothHiddenFrames == 0,
               $"booth: the avatar stayed visible on every frame of the standing demo " +
               $"({_boothHiddenFrames} hidden / {_boothWatchedFrames} frames; first: {_boothFirstHiddenReason})");
-        Check(!demo.IsRunning && demo.LastRunCompleted, "booth: the standing script reaches the goal and ends itself");
-        Check(engine.IsSessionEnded, "booth: the session is ended at the goal");
+        Check(!demo.IsRunning && !demo.LastRunCompleted, "booth: StopBoothDemo ends the endless run");
+        Check(engine.IsSessionEnded, "booth: the session is ended on stop");
         Check(!bridge.IsPresentationSession, "booth: the demo flag clears when the session ends");
+        Check(!demo.IsBoothAnimatorActive && boothAnimator != null
+              && boothAnimator.runtimeAnimatorController == productionController,
+              "booth: the production animator controller is restored after the demo");
         Check(SessionDataStore.LoadAllSessions().Count == historyBefore, "booth: the demo run is not saved to history");
         Check(bridge.SessionResultSendCount == resultsBefore,
               "booth: no SessionEnded is sent (Swift would save it to HealthKit)");
@@ -137,13 +147,13 @@ public partial class E2EScenarioBehaviour
         Check(gps == null || gps.AutoLostHandlingEnabled == gpsHandlingBefore,
               "booth: GPS-loss handling is restored afterwards");
 
-        // ── 次の来場者: 遅れ区間の途中で中断しても、次の人のために元へ戻る ──
+        // ── 次の来場者: 途中で中断しても、次の人のために元へ戻る ──
         demo.Begin(BoothDemoController.Mode.Standing);
         yield return WaitForDemoTime(demo, 15f);
         Check(engine.PresentationFollowsView, "booth: a new visitor's run keeps the avatar in front");
         bridge.OnSwiftCommand("{\"command\":\"StopBoothDemo\"}");
         yield return null;
-        Check(!demo.IsRunning && !demo.LastRunCompleted, "booth: StopBoothDemo ends the script early");
+        Check(!demo.IsRunning && !demo.LastRunCompleted, "booth: StopBoothDemo ends the second visitor's run");
         Check(fsm.currentState == GameStateController.ARVisionState.Normal && engine.gameObject.activeInHierarchy,
               "booth: stopping mid-run leaves the avatar visible for the next visitor");
         Check(Mathf.Approximately(engine.PresentationLeadOffsetMeters, 0f) && !engine.PresentationFollowsView,
@@ -153,7 +163,7 @@ public partial class E2EScenarioBehaviour
         demo.Begin(BoothDemoController.Mode.Walking);
         yield return null;
         Check(gps == null || !gps.AutoLostHandlingEnabled, "booth: walking mode switches GPS-loss handling off");
-        deadline = Time.time + 10f;
+        float deadline = Time.time + 10f;
         while (!engine.IsRunMotionActive && Time.time < deadline) yield return null;
         Check(engine.IsRunMotionActive, "booth: walking mode starts after the countdown");
 

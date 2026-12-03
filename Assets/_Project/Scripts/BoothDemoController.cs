@@ -7,9 +7,10 @@ using UnityEngine;
 /// 「走っているときの見え方」を体験する。実機ビルドにも含める(Swiftの体験モード画面から起動)。
 ///
 /// <list type="bullet">
-/// <item><b>Standing(立ったまま)</b>: <see cref="BoothDemoScript"/> の台本どおりのペース・距離を
-/// 本番と同じブリッジ経路(StartSession / UpdateMetrics)へ流す。遅れ・追い抜きはアバターの
-/// 追従位置をずらして見せる。約52秒(+カウントダウン)でゴールし自動終了する。</item>
+/// <item><b>Standing(立ったまま)</b>: 目標ペースどおりの距離を本番と同じブリッジ経路
+/// (StartSession / UpdateMetrics)へ流し、アバターが3.0m前方でずっと走り続ける(ジャスト・緑)。
+/// ゴールは無く、スタッフの中断(StopBoothDemo)で終わる(2026-12-03 — 以前の52秒の台本
+/// <see cref="BoothDemoScript"/>(遅れ・追い抜き・ゴール)は使わない)。</item>
 /// <item><b>Walking(数歩あるく)</b>: 来場者自身の移動(ARKit)でアバターが3m前方を追従する。
 /// 合成値は流さない。<see cref="walkingDurationSeconds"/> で終了。</item>
 /// </list>
@@ -26,6 +27,10 @@ using UnityEngine;
 /// 縮む(`GlassViewRig` の身長上限 — AGENTS.md §7-1)。適用されるのは小さい方。
 /// 合成のGPS座標は送らない — 体を揺らしただけで追跡側の方位が「北」へ引っ張られうる。</para>
 ///
+/// <para><b>アニメーションは展示専用</b>: 体験の間だけアバターの Animator を
+/// <c>Resources/BoothAnimatorController</c>(Breathing Idle ⇄ Running・<c>BoothAnimatorControllerGenerator</c> が生成)
+/// へ差し替え、終了で元へ戻す。走行本番の Y Bot のブレンドツリーには触らない。</para>
+///
 /// デモの走行は履歴・CSV・HealthKit に残さない(<see cref="ARSessionManagerBridge.IsPresentationSession"/>)。
 /// 終了は BoothDemoEnded で Swift へ通知する(SessionEnded は送らない)。
 /// </summary>
@@ -33,6 +38,11 @@ using UnityEngine;
 public sealed class BoothDemoController : MonoBehaviour
 {
     public enum Mode { Standing, Walking }
+
+    /// <summary>立ったまま(終わりなし)の BoothDemoProgress の beat 名。Swift の BoothBeat と同じ</summary>
+    public const string EndlessBeatName = "Endless";
+    /// <summary>体験中だけ使う AnimatorController(Resources 内の名前)</summary>
+    public const string BoothAnimatorResource = "BoothAnimatorController";
 
     [Header("Standing (立ったまま)")]
     [Tooltip("台本の目標ペース(km/h)。StartBoothDemo の targetPaceKmH が優先")]
@@ -65,6 +75,11 @@ public sealed class BoothDemoController : MonoBehaviour
     private Mode _mode;
     private bool _gpsHandlingSaved;
     private bool _savedGpsHandling;
+    private Animator _swappedAnimator;
+    private RuntimeAnimatorController _savedAnimatorController;
+
+    /// <summary>体験用の AnimatorController へ差し替え中か(E2E検証用)</summary>
+    public bool IsBoothAnimatorActive => _swappedAnimator != null;
 
     public bool IsRunning => _routine != null;
     public Mode CurrentMode => _mode;
@@ -126,11 +141,10 @@ public sealed class BoothDemoController : MonoBehaviour
     private IEnumerator RunStanding(float paceKmH)
     {
         float speed = paceKmH / 3.6f;
-        float routeMeters = BoothDemoScript.RouteDistanceMeters(speed);
 
         // 体験中はアバターを消さない。合成GPSは常に良好だが、念のため判定自体を止める
         OverrideGpsHandling(false);
-        StartSession(paceKmH, routeMeters / 1000f);
+        StartSession(paceKmH, 0f); // ゴールなし(スタッフの中断まで走り続ける)
 
         // カウントダウン中もペース・距離0を送り、HUDに目標ペースを出しておく
         float nextMetricAt = 0f;
@@ -155,48 +169,23 @@ public sealed class BoothDemoController : MonoBehaviour
 
         float startTime = Time.time;
         CurrentBeat = BoothDemoScript.Beat.OnPace;
-        SwiftMessageSender.SendBoothDemoProgress(ModeName(_mode), CurrentBeat.ToString(), 0f, BoothDemoScript.TotalSeconds);
-        Debug.Log($"[BOOTH DEMO] 立ったまま体験を開始 — {paceKmH:F1}km/h, ゴール {routeMeters:F0}m, {BoothDemoScript.TotalSeconds:F0}秒");
+        // totalSeconds=0 は「終わりなし」(スタッフ画面は経過秒を出す)
+        SwiftMessageSender.SendBoothDemoProgress(ModeName(_mode), EndlessBeatName, 0f, 0f);
+        Debug.Log($"[BOOTH DEMO] 立ったまま体験を開始 — {paceKmH:F1}km/h, 終わりなし(中断で終了)");
 
+        // 2026-12-03: 台本(遅れ・追い抜き・ゴール)をやめ、3.0m前方でずっとジャストで走らせる
         nextMetricAt = 0f;
         while (true)
         {
             float t = Time.time - startTime;
             ElapsedSeconds = t;
-
-            BoothDemoScript.Beat beat = BoothDemoScript.BeatAt(t);
-            if (beat == BoothDemoScript.Beat.Finished) break;
-            if (beat != CurrentBeat)
-            {
-                CurrentBeat = beat;
-                Debug.Log($"[BOOTH DEMO] t={t:F1}s → {beat}");
-                SwiftMessageSender.SendBoothDemoProgress(ModeName(_mode), beat.ToString(), t, BoothDemoScript.TotalSeconds);
-            }
-
-            avatarEngine.SetPresentationLeadOffset(BoothDemoScript.LeadOffsetAt(t));
-
             if (Time.time >= nextMetricAt)
             {
                 nextMetricAt = Time.time + metricIntervalSeconds;
-                SendMetrics(BoothDemoScript.DistanceAt(t, speed), paceKmH * BoothDemoScript.PaceRatioAt(t));
+                SendMetrics(speed * t, paceKmH);
             }
             yield return null;
         }
-
-        // ゴール: 正確な最終距離を1回送ればブリッジが目標到達を検知して終了する(PovRunnerDemoと同じ)
-        avatarEngine.SetPresentationLeadOffset(0f);
-        ElapsedSeconds = BoothDemoScript.TotalSeconds;
-        CurrentBeat = BoothDemoScript.Beat.Finished;
-        SendMetrics(routeMeters, paceKmH);
-        if (!avatarEngine.IsSessionEnded)
-        {
-            // 届かなかった場合も体験は締める
-            Debug.LogWarning("[BOOTH DEMO] 目標到達で終了しなかったため EndSession を送ります。");
-            EndSessionIfActive();
-        }
-
-        _routine = null;
-        Finish(true, "");
     }
 
     // ════════════════════════════════════════════════════════════════════════
@@ -255,6 +244,7 @@ public sealed class BoothDemoController : MonoBehaviour
 
         // StartSession は前の走行をリセットするので、正面追従はその後に立てる
         avatarEngine.SetPresentationFollowsView(true);
+        UseBoothAnimator();
 
         if (hudManager != null && _mode == Mode.Standing)
             hudManager.PresentationDistanceMeters = 0f;
@@ -294,6 +284,7 @@ public sealed class BoothDemoController : MonoBehaviour
         if (stateController != null && stateController.currentState != GameStateController.ARVisionState.Normal)
             stateController.TransitionToState(GameStateController.ARVisionState.Normal);
 
+        RestoreAnimator();
         RestoreGpsHandling();
         Debug.Log($"[BOOTH DEMO] 終了 — {ModeName(_mode)} completed={completed} {reason}");
         SwiftMessageSender.SendBoothDemoEnded(ModeName(_mode), completed, reason);
@@ -339,6 +330,40 @@ public sealed class BoothDemoController : MonoBehaviour
             avatarEngine.SetPresentationLeadOffset(0f);
             avatarEngine.SetPresentationFollowsView(false);
         }
+        RestoreAnimator();
         RestoreGpsHandling();
+    }
+
+    // ── 展示用アニメーション(Breathing Idle ⇄ Running) ─────────────────────────
+
+    private void UseBoothAnimator()
+    {
+        if (_swappedAnimator != null) return; // 次の来場者へ続けて開始したときは差し替え済み
+        var controller = Resources.Load<RuntimeAnimatorController>(BoothAnimatorResource);
+        if (controller == null)
+        {
+            Debug.LogWarning("[BOOTH DEMO] Resources/" + BoothAnimatorResource + " が無いため本番のアニメーションのまま。");
+            return;
+        }
+
+        var overtake = avatarEngine.GetComponent<OvertakeBehaviourController>();
+        Animator animator = overtake != null && overtake.ActiveAnimator != null
+            ? overtake.ActiveAnimator
+            : AvatarRigLocator.FindBestAnimator(avatarEngine.transform);
+        if (animator == null) return;
+
+        _swappedAnimator = animator;
+        _savedAnimatorController = animator.runtimeAnimatorController;
+        animator.runtimeAnimatorController = controller;
+        animator.applyRootMotion = false; // Running はその場で(位置は AvatarEngine が動かす)
+    }
+
+    private void RestoreAnimator()
+    {
+        if (_swappedAnimator == null) return;
+        if (_savedAnimatorController != null)
+            _swappedAnimator.runtimeAnimatorController = _savedAnimatorController;
+        _swappedAnimator = null;
+        _savedAnimatorController = null;
     }
 }

@@ -272,7 +272,7 @@ struct BoothDemoView: View {
     private var modeDescription: String {
         switch mode {
         case .standing:
-            return "その場に立ったまま約55秒。遅れ・追い抜き・ゴールを順に見せます。アバターは体験中ずっと正面に見えています。"
+            return "その場に立ったまま。カメラ映像の上で、アバターが3m前をずっと走り続けます(終わりなし)。次の方へ回すときは「中断」。"
         case .walking:
             return "来場者が数歩あるくと、アバターが3m前を追従します。向きを変えても正面に回り込みます。60秒で終了。"
         }
@@ -321,7 +321,7 @@ struct BoothDemoView: View {
             Text("グラスでカウントダウン中")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(.white)
-            Text(mode == .standing ? "3・2・1・START のあと台本が始まります"
+            Text(mode == .standing ? "3・2・1・START のあとアバターが走り出します"
                                    : "3・2・1・START のあと歩き始めてください")
                 .font(.system(size: 14))
                 .foregroundColor(.arGrayText)
@@ -335,6 +335,8 @@ struct BoothDemoView: View {
     private var runningPanel: some View {
         let progress = bridge.boothDemoProgress
         let beat = BoothBeat(rawValue: progress?.beat ?? "") ?? .onPace
+        // totalSeconds が0 = 終わりなし(立ったまま)。残りではなく経過を出す
+        let endless = (progress?.totalSeconds ?? 0) <= 0
         let total = max(progress?.totalSeconds ?? 0, 1)
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -353,36 +355,21 @@ struct BoothDemoView: View {
                 let elapsed = progress?.elapsed(at: context.date) ?? 0
                 let remaining = max(0, Int((total - elapsed).rounded(.up)))
                 VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: elapsed, total: total)
-                        .tint(.arYellow)
-                    Text("残り \(remaining) 秒")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.arGrayText)
+                    if endless {
+                        Text("経過 \(Int(elapsed)) 秒")
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.arGrayText)
+                    } else {
+                        ProgressView(value: min(elapsed, total), total: total)
+                            .tint(.arYellow)
+                        Text("残り \(remaining) 秒")
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.arGrayText)
+                    }
                 }
-            }
-
-            if mode == .standing {
-                beatList(current: beat)
             }
 
             cancelButton(title: "中断", prominent: true) { stop() }
-        }
-    }
-
-    private func beatList(current: BoothBeat) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(BoothBeat.standingOrder, id: \.self) { b in
-                let state = b.order < current.order ? "done" : (b == current ? "now" : "next")
-                HStack(spacing: 10) {
-                    Image(systemName: state == "done" ? "checkmark.circle.fill"
-                                      : (state == "now" ? "largecircle.fill.circle" : "circle"))
-                        .font(.system(size: 13))
-                        .foregroundColor(state == "next" ? .arBorder : b.color)
-                    Text(b.title)
-                        .font(.system(size: 14, weight: state == "now" ? .bold : .regular))
-                        .foregroundColor(state == "next" ? .arGrayText : .white)
-                }
-            }
         }
     }
 
@@ -433,12 +420,7 @@ private enum BoothBeat: String, CaseIterable {
     case finalStretch = "FinalStretch"
     case finished = "Finished"
     case walking = "Walking"
-
-    static let standingOrder: [BoothBeat] = [
-        .onPace, .fallingBehind, .catchingUp, .overtaking, .settling, .finalStretch
-    ]
-
-    var order: Int { BoothBeat.allCases.firstIndex(of: self) ?? 0 }
+    case endless = "Endless"   // 立ったまま(2026-12-03〜): 3m前方で走り続ける・終わりなし
 
     var title: String {
         switch self {
@@ -450,6 +432,7 @@ private enum BoothBeat: String, CaseIterable {
         case .finalStretch:  return "ゴール前"
         case .finished:      return "ゴール"
         case .walking:       return "歩行体験"
+        case .endless:       return "走り続ける"
         }
     }
 
@@ -464,6 +447,7 @@ private enum BoothBeat: String, CaseIterable {
         case .finalStretch:  return "最後の直線です。前方にゴールラインが見えてきます。"
         case .finished:      return "ゴールです。"
         case .walking:       return "ゆっくり歩いてみてください。アバターが3m前を追従します。向きを変えるとアバターも曲がります。"
+        case .endless:       return "3m先をアバターが走り続けています。体の向きを変えると正面へ回り込みます。"
         }
     }
 
