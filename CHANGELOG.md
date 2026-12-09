@@ -4,6 +4,11 @@
 詳細は `git log` とコミットメッセージが一次情報なので、ここへ再掲しない。
 (2026-09-24 以前のエントリは README から移設したもので、長いまま残している)
 
+### 2026-12-09 — ランニング設定のドラムロールで列の数値を直接入力(ios-ui から取り込み)
+- 時間・距離・速度のホイール中央行をタップすると、その列だけ数字キーボードで編集(完了/キャンセル・範囲外は確定しない)。判定は `NumericInput.parseWheelColumn`。
+- 理由: ios-ui ブランチ(883921a・zayyarphyo)の機能だけを最新masterへ。統合コミットと署名チームIDの変更は取り込んでいない。
+- 検証: verify.sh ALL CHECKS PASSED (C#コンパイル、unit 573/573、Swift構文、E2E 409/409)。Swiftロジックテスト・型検査はCI待ち。実機のスワイプは未確認。
+
 ### 2026-12-03 — 展示モード(立ったまま)を「走り続ける」へ、専用アニメーション
 - 立ったまま体験の52秒台本(遅れ・追い抜き・ゴール)をやめ、カメラ映像の上で3m前をずっと走り続ける(中断で終了)。スタッフ画面は経過秒。
 - 体験中だけ Animator を `BoothAnimatorController`(Mixamo Breathing Idle ⇄ Running・`BoothAnimatorControllerGenerator`)へ差し替え、終了で本番へ戻す。
